@@ -1,26 +1,111 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --red: #C41230;
+  --red-deep: #9E0E26;
+  --ink: #1C1612;
+  --paper: #FAF7F2;
+  --card: #FFFFFF;
+  --line: #E2D9CE;
+  --muted: #8A7968;
+  --gold: #A07840;
+  --green: #1B6B3A;
+  --green-soft: #E6F2EA;
+  --red-soft: #FBEBEE;
+  --shadow: 0 2px 8px rgba(28,22,18,.07), 0 1px 2px rgba(28,22,18,.04);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+*, *::before, *::after { box-sizing: border-box; }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans, "Montserrat", "Helvetica Neue", Helvetica, sans-serif);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+input, select, textarea, button {
+  font-family: inherit;
+  font-size: 13px;
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: 2px solid var(--red);
+  outline-offset: -1px;
+}
+
+/* ── Sourcing Catalog — Layout ───────────────────────────────────────────── */
+.sc-page           { padding: 0 40px 100px; max-width: 1380px; margin: 0 auto; }
+
+/* Header */
+.sc-header-inner   { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+.sc-wordmark       { font-family: var(--font-display,'Cormorant Garamond',serif); font-size: 64px; font-weight: 600; letter-spacing: 3px; line-height: 1; color: var(--ink); display: block; }
+.sc-wordmark-rule  { display: block; width: 48px; height: 1.5px; background: var(--gold); margin: 10px 0; }
+.sc-wordmark-sub   { font-size: 9px; font-weight: 700; letter-spacing: 0.28em; text-transform: uppercase; color: var(--gold); display: block; }
+.sc-header-actions { display: flex; gap: 10px; align-items: center; }
+
+/* KPI strip */
+.sc-stats          { display: grid; grid-template-columns: repeat(5,1fr); gap: 14px; margin-bottom: 24px; }
+.sc-stat-card      { padding: 22px 24px; border-top: 2px solid var(--gold); position: relative; overflow: hidden; }
+.sc-stat-card::after { content: ''; position: absolute; inset: 0; background: linear-gradient(135deg,rgba(160,120,64,.04) 0%,transparent 60%); pointer-events: none; }
+.sc-stat-label     { font-size: 9px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); margin-bottom: 10px; }
+.sc-stat-value     { font-family: var(--font-display,'Cormorant Garamond',serif); font-size: 32px; font-weight: 600; line-height: 1; }
+
+/* Target / settings bar */
+.sc-target-row     { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 22px; }
+
+/* Filters */
+.sc-filters        { display: flex; gap: 10px; align-items: center; padding: 14px 22px; flex-wrap: wrap; }
+
+/* Table scroll */
+.sc-table-scroll   { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* Product form grid */
+.sc-form-grid      { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+
+/* Basic info row in product form */
+.sc-basic-grid     { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 28px; }
+
+/* ── Tablet ──────────────────────────────────────────────────────────────── */
+@media (max-width: 1100px) {
+  .sc-page  { padding: 0 24px 80px; }
+  .sc-stats { grid-template-columns: repeat(3,1fr); }
+}
+
+/* ── Mobile ──────────────────────────────────────────────────────────────── */
+@media (max-width: 768px) {
+  .sc-page           { padding: 0 18px 64px; }
+  .sc-wordmark       { font-size: 48px; letter-spacing: 2px; }
+
+  /* KPI: 2-column grid on mobile */
+  .sc-stats          { grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 18px; }
+  .sc-stat-card      { padding: 16px 18px; }
+  .sc-stat-value     { font-size: 26px; }
+
+  /* Header stacks */
+  .sc-header-actions { width: 100%; justify-content: flex-end; gap: 8px; }
+
+  /* Filters stack */
+  .sc-filters        { gap: 8px; padding: 12px 18px; }
+
+  /* Target row */
+  .sc-target-row     { padding: 12px 18px; gap: 10px; }
+
+  /* Forms go single-column */
+  .sc-form-grid      { grid-template-columns: 1fr; gap: 20px; }
+  .sc-basic-grid     { grid-template-columns: 1fr; }
+}
+
+/* ── Small mobile ────────────────────────────────────────────────────────── */
+@media (max-width: 480px) {
+  .sc-page           { padding: 0 14px 48px; }
+  .sc-wordmark       { font-size: 38px; letter-spacing: 1.5px; }
+  .sc-stat-label     { font-size: 8px; }
+  .sc-stat-value     { font-size: 20px; }
+  .sc-table-scroll table { font-size: 12px; }
+  .sc-filters        { padding: 10px 14px; }
+  .sc-target-row     { padding: 10px 14px; }
 }
