@@ -5,19 +5,29 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:cf": "opennextjs-cloudflare build",
+    "preview": "opennextjs-cloudflare preview",
+    "deploy": "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_Y2xlcmsuZXRlcm5vbHV4LmNvbSQ opennextjs-cloudflare build && wrangler deploy",
     "start": "next start",
     "lint": "eslint",
+    "db:push": "drizzle-kit push",
     "db:seed": "tsx db/seed.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^6",
-    "@libsql/client": "^0.14",
+    "@libsql/client": "^0.17.4",
     "drizzle-orm": "^0.43",
     "next": "16.2.10",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
+  "pnpm": {
+    "overrides": {
+      "@libsql/isomorphic-ws": "file:./shims/isomorphic-ws"
+    }
+  },
   "devDependencies": {
+    "@opennextjs/cloudflare": "^1.20.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -28,6 +38,7 @@
     "eslint-config-next": "16.2.10",
     "tailwindcss": "^4",
     "tsx": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "^4.108.0"
   }
 }

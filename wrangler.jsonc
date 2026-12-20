@@ -1,0 +1,45 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"main": ".open-next/worker.js",
+	"name": "eternolux-wholesale",
+	"compatibility_date": "2026-07-07",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"routes": [
+		{
+			"pattern": "wholesale.eternolux.com/*",
+			"zone_name": "eternolux.com"
+		}
+	],
+	"vars": {
+		"NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZXRlcm5vbHV4LmNvbSQ",
+		"NEXT_PUBLIC_CLERK_SIGN_IN_URL": "/sign-in",
+		"NEXT_PUBLIC_CLERK_SIGN_UP_URL": "/sign-up",
+		"NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL": "/admin/sourcing",
+		"NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL": "/admin/sourcing"
+	},
+	// CLERK_SECRET_KEY must be a secret, NOT a var — run:
+	//   wrangler secret put CLERK_SECRET_KEY
+	"services": [
+		{
+			// Self-reference service binding — must match the worker name above
+			"binding": "WORKER_SELF_REFERENCE",
+			"service": "eternolux-wholesale"
+		}
+	]
+	// Secrets (env vars) are NOT stored here — set them with:
+	//   wrangler secret put SOURCING_DATABASE_URL
+	//   wrangler secret put SOURCING_DATABASE_AUTH_TOKEN
+	//   wrangler secret put CLERK_SECRET_KEY
+	//   wrangler secret put CLERK_WEBHOOK_SECRET (if used)
+	// Public Clerk keys go in [vars]:
+	// [vars]
+	// NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_live_..."
+	// NEXT_PUBLIC_CLERK_SIGN_IN_URL = "/sign-in"
+	// NEXT_PUBLIC_CLERK_SIGN_UP_URL = "/sign-up"
+	// NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL = "/admin/sourcing"
+	// NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL = "/admin/sourcing"
+}

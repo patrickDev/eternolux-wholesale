@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
+import { Toast, type ToastState, ConfirmModal, type ConfirmState } from "@/lib/admin-ui";
 
 const INK = "#1C1612", CREAM = "#FAF7F2", CARD = "#FFFFFF", BORDER = "#E2D9CE";
 const MUTED = "#8A7968", GOLD = "#A07840", RED = "#C41230", GREEN = "#1B6B3A";
@@ -44,6 +45,8 @@ export function ProformaManager() {
   const [form, setForm] = useState<PFForm | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState<ToastState>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState>(null);
 
   const headers = useCallback(async () => {
     const t = await tokenRef.current();
@@ -57,8 +60,12 @@ export function ProformaManager() {
         fetch("/api/admin/sourcing/proformas", { headers: await headers() }),
         fetch("/api/admin/sourcing/products", { headers: await headers() }),
       ]);
+      if (!pfRes.ok) throw new Error((await pfRes.json().catch(() => ({}))).error ?? pfRes.statusText);
+      if (!prodRes.ok) throw new Error((await prodRes.json().catch(() => ({}))).error ?? prodRes.statusText);
       setProformas(await pfRes.json());
       setProducts(await prodRes.json());
+    } catch (e: any) {
+      setToast({ msg: e.message ?? "Failed to load proformas", type: "error" });
     } finally { setLoading(false); }
   }, [headers]);
 
@@ -77,21 +84,37 @@ export function ProformaManager() {
       };
       if (form.id) {
         const res = await fetch(`/api/admin/sourcing/proformas/${form.id}`, { method: "PUT", headers: await headers(), body: JSON.stringify(body) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
         const updated = await res.json();
         setProformas(ps => ps.map(p => p.id === form.id ? updated : p));
       } else {
         const res = await fetch("/api/admin/sourcing/proformas", { method: "POST", headers: await headers(), body: JSON.stringify(body) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
         const created = await res.json();
         setProformas(ps => [created, ...ps]);
       }
       setForm(null);
+      setToast({ msg: "Proforma saved.", type: "success" });
+    } catch (e: any) {
+      setToast({ msg: e.message ?? "Failed to save proforma", type: "error" });
     } finally { setSaving(false); }
   };
 
-  const del = async (id: string) => {
-    if (!confirm("Delete this proforma?")) return;
-    await fetch(`/api/admin/sourcing/proformas/${id}`, { method: "DELETE", headers: await headers() });
-    setProformas(ps => ps.filter(p => p.id !== id));
+  const del = (id: string) => {
+    setConfirmState({
+      title: "Delete proforma?",
+      msg: "This proforma and all its line items will be permanently deleted. This cannot be undone.",
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/admin/sourcing/proformas/${id}`, { method: "DELETE", headers: await headers() });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
+          setProformas(ps => ps.filter(p => p.id !== id));
+          setToast({ msg: "Proforma deleted.", type: "success" });
+        } catch (e: any) {
+          setToast({ msg: e.message ?? "Failed to delete proforma", type: "error" });
+        }
+      },
+    });
   };
 
   const openEdit = (pf: Proforma) => setForm({
@@ -113,6 +136,8 @@ export function ProformaManager() {
 
   return (
     <div style={{ background: CREAM, minHeight: "100vh" }}>
+      <Toast toast={toast} onClose={() => setToast(null)} />
+      <ConfirmModal state={confirmState} onClose={() => setConfirmState(null)} />
       <div className="sc-page">
         <header style={{ borderBottom: `1px solid ${BORDER}`, marginBottom: 36, padding: "36px 0 28px", display: "flex", alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
           <div>

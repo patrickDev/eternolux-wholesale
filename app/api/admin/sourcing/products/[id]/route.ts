@@ -35,7 +35,7 @@ export async function PUT(
           inboundShipping: +s.inboundShipping || +s.inship || 0, units: +s.units || +s.qty || 0,
         });
       }
-      for (const l of b.listings ?? []) {
+      for (const l of (b.listings ?? []).filter((l: any) => l.platformId)) {
         await tx.insert(listings).values({
           id: `lst_${randomUUID().slice(0, 8)}`, productId: id,
           platformId: l.platformId, sellPrice: +l.sellPrice || +l.sell || 0,
@@ -43,6 +43,23 @@ export async function PUT(
       }
     });
     return Response.json(await fullProduct(id));
+  } catch (e) {
+    return Response.json({ error: e instanceof Error ? e.message : "Server error" }, { status: 500 });
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const denied = await requireAdmin();
+  if (denied) return denied;
+  try {
+    const { id } = await params;
+    const { status } = await request.json();
+    if (!status) return Response.json({ error: "status required" }, { status: 400 });
+    await sourcingDb.update(products).set({ status, updatedAt: new Date() }).where(eq(products.id, id));
+    return Response.json({ ok: true });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "Server error" }, { status: 500 });
   }

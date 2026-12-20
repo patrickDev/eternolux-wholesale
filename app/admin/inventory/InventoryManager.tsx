@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
+import { Toast, type ToastState, ConfirmModal, type ConfirmState } from "@/lib/admin-ui";
 
 const INK = "#1C1612", CREAM = "#FAF7F2", CARD = "#FFFFFF", BORDER = "#E2D9CE";
 const MUTED = "#8A7968", GOLD = "#A07840", RED = "#C41230", GREEN = "#1B6B3A";
@@ -34,6 +35,8 @@ export function InventoryManager() {
   const [filterProd, setFilterProd] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState<ToastState>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState>(null);
 
   const headers = useCallback(async () => {
     const t = await tokenRef.current();
@@ -44,8 +47,11 @@ export function InventoryManager() {
     setLoading(true);
     try {
       const res = await fetch("/api/admin/sourcing/inventory", { headers: await headers() });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
       const d = await res.json();
       setProducts(d.products); setLevels(d.levels); setMovements(d.movements);
+    } catch (e: any) {
+      setToast({ msg: e.message ?? "Failed to load inventory", type: "error" });
     } finally { setLoading(false); }
   }, [headers]);
 
@@ -58,18 +64,33 @@ export function InventoryManager() {
     try {
       const qty = form.type === "sell" || form.type === "loss"
         ? -Math.abs(+form.quantity) : +form.quantity;
-      await fetch("/api/admin/sourcing/inventory", {
+      const res = await fetch("/api/admin/sourcing/inventory", {
         method: "POST", headers: await headers(),
         body: JSON.stringify({ ...form, quantity: qty }),
       });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
       setForm(emptyForm()); load();
+      setToast({ msg: "Movement recorded.", type: "success" });
+    } catch (e: any) {
+      setToast({ msg: e.message ?? "Failed to record movement", type: "error" });
     } finally { setSaving(false); }
   };
 
-  const del = async (id: string) => {
-    if (!confirm("Remove this movement?")) return;
-    await fetch(`/api/admin/sourcing/inventory/${id}`, { method: "DELETE", headers: await headers() });
-    load();
+  const del = (id: string) => {
+    setConfirmState({
+      title: "Remove movement?",
+      msg: "This movement record will be permanently deleted and stock levels will be recalculated.",
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/admin/sourcing/inventory/${id}`, { method: "DELETE", headers: await headers() });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
+          load();
+          setToast({ msg: "Movement deleted.", type: "success" });
+        } catch (e: any) {
+          setToast({ msg: e.message ?? "Failed to delete movement", type: "error" });
+        }
+      },
+    });
   };
 
   const displayed = useMemo(() =>
@@ -86,6 +107,8 @@ export function InventoryManager() {
 
   return (
     <div style={{ background: CREAM, minHeight: "100vh" }}>
+      <Toast toast={toast} onClose={() => setToast(null)} />
+      <ConfirmModal state={confirmState} onClose={() => setConfirmState(null)} />
       <div className="sc-page">
         <header style={{ borderBottom: `1px solid ${BORDER}`, marginBottom: 36, padding: "36px 0 28px" }}>
           <span style={{ fontFamily: "var(--font-display,'Cormorant Garamond',serif)", fontWeight: 600, fontSize: 36, letterSpacing: 1, color: INK }}>

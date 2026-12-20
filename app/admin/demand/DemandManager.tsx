@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
+import { Toast, type ToastState, ConfirmModal, type ConfirmState } from "@/lib/admin-ui";
 
 const INK = "#1C1612", CREAM = "#FAF7F2", CARD = "#FFFFFF", BORDER = "#E2D9CE";
 const MUTED = "#8A7968", GOLD = "#A07840", RED = "#C41230", GREEN = "#1B6B3A";
@@ -14,7 +15,7 @@ const btnP: React.CSSProperties = { background: RED, color: "#fff", padding: "9p
 const btnG: React.CSSProperties = { background: "transparent", color: INK, padding: "7px 14px", borderRadius: 3, fontWeight: 600, fontSize: 11, cursor: "pointer", border: `1px solid ${BORDER}`, fontFamily: "inherit" };
 const th: React.CSSProperties = { fontWeight: 700, fontSize: 9, textTransform: "uppercase", letterSpacing: "0.12em", color: GOLD };
 
-type Product = { id: string; name: string; brand?: string | null };
+type Product = { id: string; name: string; brand?: string | null; suppliers?: { units: number }[] };
 type Platform = { id: string; name: string };
 type DemandRecord = {
   id: string;
@@ -55,11 +56,12 @@ export function DemandManager() {
   const [products, setProducts] = useState<Product[]>([]);
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [records, setRecords] = useState<DemandRecord[]>([]);
-  const [levels, setLevels] = useState<Record<string, number>>({});
   const [form, setForm] = useState<Form>(emptyForm());
   const [filterProd, setFilterProd] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState<ToastState>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState>(null);
 
   const headers = useCallback(async () => {
     const t = await tokenRef.current();
@@ -69,16 +71,19 @@ export function DemandManager() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [demRes, invRes] = await Promise.all([
+      const [demRes, prodRes] = await Promise.all([
         fetch("/api/admin/sourcing/demand", { headers: await headers() }),
-        fetch("/api/admin/sourcing/inventory", { headers: await headers() }),
+        fetch("/api/admin/sourcing/products", { headers: await headers() }),
       ]);
+      if (!demRes.ok) throw new Error((await demRes.json().catch(() => ({}))).error ?? demRes.statusText);
+      if (!prodRes.ok) throw new Error((await prodRes.json().catch(() => ({}))).error ?? prodRes.statusText);
       const dem = await demRes.json();
-      const inv = await invRes.json();
+      const prods = await prodRes.json();
       setRecords(dem.records ?? []);
       setPlatforms(dem.platforms ?? []);
-      setProducts(inv.products ?? []);
-      setLevels(inv.levels ?? {});
+      setProducts(Array.isArray(prods) ? prods : []);
+    } catch (e: any) {
+      setToast({ msg: e.message ?? "Failed to load records", type: "error" });
     } finally { setLoading(false); }
   }, [headers]);
 
@@ -89,7 +94,7 @@ export function DemandManager() {
     if (!form.productId || !form.periodStart || !form.periodEnd || !form.unitsSold) return;
     setSaving(true);
     try {
-      await fetch("/api/admin/sourcing/demand", {
+      const res = await fetch("/api/admin/sourcing/demand", {
         method: "POST", headers: await headers(),
         body: JSON.stringify({
           ...form,
@@ -97,14 +102,29 @@ export function DemandManager() {
           revenue: form.revenue ? +form.revenue : null,
         }),
       });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
       setForm(emptyForm()); load();
+      setToast({ msg: "Sales record logged.", type: "success" });
+    } catch (e: any) {
+      setToast({ msg: e.message ?? "Failed to log sales record", type: "error" });
     } finally { setSaving(false); }
   };
 
-  const del = async (id: string) => {
-    if (!confirm("Remove this record?")) return;
-    await fetch(`/api/admin/sourcing/demand/${id}`, { method: "DELETE", headers: await headers() });
-    load();
+  const del = (id: string) => {
+    setConfirmState({
+      title: "Remove record?",
+      msg: "This sales record will be permanently deleted and velocity analytics will be recalculated.",
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/admin/sourcing/demand/${id}`, { method: "DELETE", headers: await headers() });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
+          load();
+          setToast({ msg: "Record deleted.", type: "success" });
+        } catch (e: any) {
+          setToast({ msg: e.message ?? "Failed to delete record", type: "error" });
+        }
+      },
+    });
   };
 
   const displayed = useMemo(() =>
@@ -122,13 +142,14 @@ export function DemandManager() {
       map[r.productId].totalRevenue += r.revenue ?? 0;
     }
     return Object.entries(map).map(([productId, d]) => {
-      const avgDaily = d.totalDays > 0 ? d.totalUnits / d.totalDays : 0;
-      const stock = levels[productId] ?? 0;
-      const daysLeft = avgDaily > 0 ? Math.floor(stock / avgDaily) : null;
       const product = products.find(p => p.id === productId);
-      return { productId, product, avgDaily, daysLeft, totalUnits: d.totalUnits, totalRevenue: d.totalRevenue, stock };
+      const sourcingUnits = (product?.suppliers ?? []).reduce((a, s) => a + (s.units || 0), 0);
+      const remaining = Math.max(0, sourcingUnits - d.totalUnits);
+      const avgDaily = d.totalDays > 0 ? d.totalUnits / d.totalDays : 0;
+      const daysLeft = avgDaily > 0 ? Math.floor(remaining / avgDaily) : null;
+      return { productId, product, avgDaily, daysLeft, totalUnits: d.totalUnits, totalRevenue: d.totalRevenue, sourcingUnits, remaining };
     }).sort((a, b) => b.totalUnits - a.totalUnits);
-  }, [records, levels, products]);
+  }, [records, products]);
 
   const prodName = (id: string) => products.find(p => p.id === id)?.name ?? id;
   const platName = (id?: string | null) => id ? (platforms.find(p => p.id === id)?.name ?? id) : "—";
@@ -141,10 +162,12 @@ export function DemandManager() {
 
   return (
     <div style={{ background: CREAM, minHeight: "100vh" }}>
+      <Toast toast={toast} onClose={() => setToast(null)} />
+      <ConfirmModal state={confirmState} onClose={() => setConfirmState(null)} />
       <div className="sc-page">
         <header style={{ borderBottom: `1px solid ${BORDER}`, marginBottom: 36, padding: "36px 0 28px" }}>
           <span style={{ fontFamily: "var(--font-display,'Cormorant Garamond',serif)", fontWeight: 600, fontSize: 36, letterSpacing: 1, color: INK }}>
-            Demand
+            Sold
           </span>
           <p style={{ fontFamily: "var(--font-display,'Cormorant Garamond',serif)", fontSize: 15, color: MUTED, fontStyle: "italic", margin: "6px 0 0" }}>
             Sales velocity &amp; reorder intelligence
@@ -162,31 +185,35 @@ export function DemandManager() {
                 <thead>
                   <tr style={{ background: CREAM }}>
                     <th style={{ ...th, padding: "11px 22px", textAlign: "left" }}>Product</th>
-                    <th style={{ ...th, padding: "11px 16px", textAlign: "right" }}>Units Sold</th>
+                    <th style={{ ...th, padding: "11px 16px", textAlign: "right" }}>Sourcing</th>
+                    <th style={{ ...th, padding: "11px 16px", textAlign: "right" }}>Sold</th>
+                    <th style={{ ...th, padding: "11px 16px", textAlign: "right" }}>Remaining</th>
                     <th style={{ ...th, padding: "11px 16px", textAlign: "right" }}>Avg / Day</th>
-                    <th style={{ ...th, padding: "11px 16px", textAlign: "right" }}>Stock</th>
                     <th style={{ ...th, padding: "11px 16px", textAlign: "right" }}>Days Left</th>
                     <th style={{ ...th, padding: "11px 16px", textAlign: "left" }}>Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   {analytics.map((a, i) => {
-                    const urgent = a.daysLeft !== null && a.daysLeft <= 7;
-                    const warn = a.daysLeft !== null && a.daysLeft <= 21 && !urgent;
+                    const urgent = a.remaining === 0 || (a.daysLeft !== null && a.daysLeft <= 7);
+                    const warn = !urgent && a.daysLeft !== null && a.daysLeft <= 21;
                     return (
                       <tr key={a.productId} style={{ borderTop: `1px solid ${BORDER}`, background: i % 2 === 0 ? CARD : "#FDFAF6" }}>
                         <td style={{ padding: "12px 22px" }}>
                           <div style={{ fontWeight: 600 }}>{a.product?.name ?? a.productId}</div>
                           {a.product?.brand && <div style={{ fontSize: 10, color: GOLD, textTransform: "uppercase", letterSpacing: "0.06em" }}>{a.product.brand}</div>}
                         </td>
-                        <td style={{ padding: "12px 16px", textAlign: "right", fontFamily: "var(--font-display,'Cormorant Garamond',serif)", fontSize: 18, fontWeight: 600 }}>
+                        <td style={{ padding: "12px 16px", textAlign: "right", color: MUTED, fontWeight: 600 }}>
+                          {a.sourcingUnits}
+                        </td>
+                        <td style={{ padding: "12px 16px", textAlign: "right", fontFamily: "var(--font-display,'Cormorant Garamond',serif)", fontSize: 18, fontWeight: 600, color: RED }}>
                           {a.totalUnits}
+                        </td>
+                        <td style={{ padding: "12px 16px", textAlign: "right", fontWeight: 700, color: a.remaining > 0 ? INK : RED }}>
+                          {a.remaining}
                         </td>
                         <td style={{ padding: "12px 16px", textAlign: "right", color: MUTED, fontSize: 12 }}>
                           {a.avgDaily.toFixed(2)}
-                        </td>
-                        <td style={{ padding: "12px 16px", textAlign: "right", color: a.stock > 0 ? INK : RED, fontWeight: 600 }}>
-                          {a.stock}
                         </td>
                         <td style={{ padding: "12px 16px", textAlign: "right", fontFamily: "var(--font-display,'Cormorant Garamond',serif)", fontSize: 18, fontWeight: 600, color: urgent ? RED : warn ? GOLD : GREEN }}>
                           {a.daysLeft === null ? "∞" : a.daysLeft}

@@ -31,6 +31,8 @@ export function makeSourcingApi(getToken: () => Promise<string | null>) {
     createProduct: (b: unknown) => req("/products", { method: "POST", body: JSON.stringify(b) }),
     updateProduct: (id: string, b: unknown) => req(`/products/${id}`, { method: "PUT", body: JSON.stringify(b) }),
     deleteProduct: (id: string) => req(`/products/${id}`, { method: "DELETE" }),
+    // demand (sold records)
+    listDemand: () => req<{ records: any[]; platforms: any[] }>("/demand"),
     // settings + computed catalog
     getSettings: () => req<{ targetPct: number; targetBasis: "price" | "cost" }>("/settings"),
     saveSettings: (b: unknown) => req("/settings", { method: "PUT", body: JSON.stringify(b) }),

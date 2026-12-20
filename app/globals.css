@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  --font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
   --red: #C41230;
   --red-deep: #9E0E26;
   --ink: #1C1612;
@@ -21,7 +22,7 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font-family: var(--font-sans, "Montserrat", "Helvetica Neue", Helvetica, sans-serif);
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
   font-size: 13px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;

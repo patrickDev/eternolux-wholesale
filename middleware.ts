@@ -1,9 +1,10 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
-const isAdminRoute = createRouteMatcher(["/admin(.*)", "/api/admin(.*)"]);
+// Only protect UI admin routes — API routes handle auth themselves via requireAdmin()
+const isAdminPage = createRouteMatcher(["/admin(.*)"]);
 
 export default clerkMiddleware(async (auth, req) => {
-  if (isAdminRoute(req)) await auth.protect();
+  if (isAdminPage(req)) await auth.protect();
 });
 
 export const config = {

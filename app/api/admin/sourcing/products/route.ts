@@ -43,7 +43,7 @@ export async function POST(request: Request) {
           inboundShipping: +s.inboundShipping || +s.inship || 0, units: +s.units || +s.qty || 0,
         });
       }
-      for (const l of b.listings ?? []) {
+      for (const l of (b.listings ?? []).filter((l: any) => l.platformId)) {
         await tx.insert(listings).values({
           id: `lst_${randomUUID().slice(0, 8)}`, productId: pid,
           platformId: l.platformId, sellPrice: +l.sellPrice || +l.sell || 0,

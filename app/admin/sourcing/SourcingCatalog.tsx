@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAuth, SignOutButton } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
+import { Toast, type ToastState, ConfirmModal, type ConfirmState } from "@/lib/admin-ui";
 import { makeSourcingApi } from "@/lib/sourcing-api";
 import { cheapestSupplier, unitProfit, verdict } from "@/lib/calc";
 
@@ -97,11 +98,13 @@ export function SourcingCatalog() {
   /* Server data */
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [products,  setProducts]  = useState<Product[]>([]);
+  const [soldRecords, setSoldRecords] = useState<{ productId: string; platformId?: string | null; unitsSold: number }[]>([]);
   const [targetPct, setTargetPct] = useState(10);
   const [basis,     setBasis]     = useState<"price" | "cost">("price");
   const [loading,   setLoading]   = useState(true);
   const [error,     setError]     = useState<string | null>(null);
-  const [saveMsg,   setSaveMsg]   = useState("");
+  const [toast,        setToast]       = useState<ToastState>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState>(null);
 
   /* Platform form */
   const [pfOpen, setPfOpen] = useState(false);
@@ -122,15 +125,17 @@ export function SourcingCatalog() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [pfs, prods, setts] = await Promise.all([
+      const [pfs, prods, setts, demand] = await Promise.all([
         api.listPlatforms(),
         api.listProducts(),
         api.getSettings(),
+        api.listDemand(),
       ]);
       setPlatforms(pfs as Platform[]);
       setProducts(prods as Product[]);
       setTargetPct((setts as any).targetPct ?? 10);
       setBasis(((setts as any).targetBasis ?? "price") as "price" | "cost");
+      setSoldRecords((demand as any).records ?? []);
       setError(null);
     } catch (e: any) {
       setError(e.message ?? "Failed to load data");
@@ -175,27 +180,50 @@ export function SourcingCatalog() {
 
   const stats = useMemo(() => {
     const productCount = products.length;
-    const n = catalogRows.length;
-    const avgProfit = n ? catalogRows.reduce((a, r) => a + r.profit, 0) / n : 0;
-    const avgMargin = n ? catalogRows.reduce((a, r) => a + r.margin, 0) / n : 0;
-    let inventoryCost = 0, projectedProfit = 0;
+
+    // Inventory cost: landed cost × units in stock per product
+    let inventoryCost = 0;
     for (const prod of products) {
       const cs = cheapestSupplier(prod.suppliers);
       if (!cs) continue;
       const lc = cs.buyPrice + cs.inboundShipping;
       const units = prod.suppliers.reduce((a, s) => a + (s.units || 0), 0);
       inventoryCost += lc * units;
-      let bestProfit = 0;
-      for (const lst of prod.listings) {
-        const pf = pfMap[lst.platformId];
-        if (!pf) continue;
-        const p = unitProfit(pf, lc, lst.sellPrice);
-        if (p.profit > bestProfit) bestProfit = p.profit;
-      }
-      projectedProfit += bestProfit * units;
     }
-    return { productCount, avgProfit, avgMargin, inventoryCost, projectedProfit };
-  }, [products, pfMap, catalogRows]);
+
+    // Build a lookup: productId+platformId → profit per unit
+    const profitKey = (productId: string, platformId: string) => `${productId}|${platformId}`;
+    const profitMap: Record<string, number> = {};
+    for (const r of catalogRows) profitMap[profitKey(r.productId, r.platformId)] = r.profit;
+
+    // Realized profit & avg from actual sold records
+    let realizedProfit = 0, totalUnitsSold = 0;
+    for (const rec of soldRecords) {
+      const unitsSold = rec.unitsSold || 0;
+      if (unitsSold <= 0) continue;
+      // Use platform-specific profit if available, else best profit for that product
+      let profitPerUnit = rec.platformId ? profitMap[profitKey(rec.productId, rec.platformId)] : undefined;
+      if (profitPerUnit === undefined) {
+        // fallback: best profit across all platforms for this product
+        const productRows = catalogRows.filter(r => r.productId === rec.productId);
+        profitPerUnit = productRows.length ? Math.max(...productRows.map(r => r.profit)) : 0;
+      }
+      realizedProfit += profitPerUnit * unitsSold;
+      totalUnitsSold += unitsSold;
+    }
+
+    const avgProfit = totalUnitsSold > 0 ? realizedProfit / totalUnitsSold : 0;
+    const avgMargin = totalUnitsSold > 0
+      ? catalogRows.reduce((a, r) => {
+          const sold = soldRecords
+            .filter(s => s.productId === r.productId && (s.platformId === r.platformId || !s.platformId))
+            .reduce((n, s) => n + (s.unitsSold || 0), 0);
+          return a + r.margin * sold;
+        }, 0) / totalUnitsSold
+      : 0;
+
+    return { productCount, avgProfit, avgMargin, inventoryCost, realizedProfit };
+  }, [products, pfMap, catalogRows, soldRecords]);
 
   const displayRows = useMemo(() => {
     let rows = [...catalogRows];
@@ -242,10 +270,9 @@ export function SourcingCatalog() {
   const saveSettings = async () => {
     try {
       await api.saveSettings({ targetPct, targetBasis: basis });
-      setSaveMsg("Saved ✓");
-      setTimeout(() => setSaveMsg(""), 2500);
+      setToast({ msg: "Settings saved.", type: "success" });
     } catch (e: any) {
-      setSaveMsg("Error: " + e.message);
+      setToast({ msg: "Failed to save settings: " + (e.message ?? "unknown error"), type: "error" });
     }
   };
 
@@ -254,20 +281,28 @@ export function SourcingCatalog() {
     try {
       const body = { name: pfForm.name, feePct: +pfForm.feePct, feeFlat: +pfForm.feeFlat };
       if (pfForm.id) {
-        const updated = await api.updatePlatform(pfForm.id, body);
-        setPlatforms(ps => ps.map(p => p.id === pfForm.id ? updated as Platform : p));
+        await api.updatePlatform(pfForm.id, body);
+        const { id, name, feePct, feeFlat } = pfForm;
+        setPlatforms(ps => ps.map(p => p.id === id ? { ...p, name, feePct: +feePct, feeFlat: +feeFlat } : p));
       } else {
         const created = await api.createPlatform(body);
         setPlatforms(ps => [...ps, created as Platform]);
       }
       setPfForm(null);
-    } catch (e: any) { alert(e.message); }
+    } catch (e: any) {
+      setToast({ msg: "Failed to save platform: " + (e.message ?? "unknown error"), type: "error" });
+    }
   };
 
-  const deletePlatform = async (id: string) => {
-    if (!confirm("Delete this platform and all its listings?")) return;
-    await api.deletePlatform(id);
-    setPlatforms(ps => ps.filter(p => p.id !== id));
+  const deletePlatform = (id: string) => {
+    setConfirmState({
+      title: "Delete platform?",
+      msg: "This will permanently remove the platform and all its listings. This cannot be undone.",
+      onConfirm: async () => {
+        await api.deletePlatform(id);
+        setPlatforms(ps => ps.filter(p => p.id !== id));
+      },
+    });
   };
 
   const openAddProduct = () => {
@@ -294,7 +329,7 @@ export function SourcingCatalog() {
   };
 
   const saveProduct = async () => {
-    if (!prodForm.name.trim()) { alert("Product name is required."); return; }
+    if (!prodForm.name.trim()) { setToast({ msg: "Product name is required.", type: "error" }); return; }
     try {
       const body = {
         name: prodForm.name, brand: prodForm.brand,
@@ -304,9 +339,11 @@ export function SourcingCatalog() {
           units: +s.units || 0,
           sourcedDate: s.sourcedDate || null,
         })),
-        listings: prodForm.listings.map(l => ({
-          platformId: l.platformId, sellPrice: +l.sellPrice || 0,
-        })),
+        listings: prodForm.listings
+          .filter(l => l.platformId)
+          .map(l => ({
+            platformId: l.platformId, sellPrice: +l.sellPrice || 0,
+          })),
       };
       if (prodForm.id) {
         const updated = await api.updateProduct(prodForm.id, body);
@@ -316,14 +353,21 @@ export function SourcingCatalog() {
         setProducts(ps => [...ps, created as Product]);
       }
       setProdOpen(false);
-    } catch (e: any) { alert(e.message); }
+    } catch (e: any) {
+      setToast({ msg: "Failed to save product: " + (e.message ?? "unknown error"), type: "error" });
+    }
   };
 
-  const deleteProduct = async (id: string) => {
-    if (!confirm("Delete this product and all its data?")) return;
-    await api.deleteProduct(id);
-    setProducts(ps => ps.filter(p => p.id !== id));
-    setProdOpen(false);
+  const deleteProduct = (id: string) => {
+    setConfirmState({
+      title: "Delete product?",
+      msg: "This will permanently remove the product, all its supplier data and listings. This cannot be undone.",
+      onConfirm: async () => {
+        await api.deleteProduct(id);
+        setProducts(ps => ps.filter(p => p.id !== id));
+        setProdOpen(false);
+      },
+    });
   };
 
   const toggleExpand = (key: string) =>
@@ -370,24 +414,24 @@ export function SourcingCatalog() {
   /* ──────────────────────────────────────────────────────────────────────────── */
   return (
     <div style={{ background: CREAM, minHeight: "100vh" }}>
+      <Toast toast={toast} onClose={() => setToast(null)} />
+      <ConfirmModal state={confirmState} onClose={() => setConfirmState(null)} />
       <div className="sc-page">
 
-        {/* ── Masthead ───────────────────────────────────────────────────────── */}
-        <header style={{ borderBottom: `1px solid ${BORDER}`, marginBottom: 40, padding: "48px 0 36px" }}>
+        {/* ── Page header ─────────────────────────────────────────────────────── */}
+        <header style={{ borderBottom: `1px solid ${BORDER}`, marginBottom: 40, padding: "32px 0 24px" }}>
           <div className="sc-header-inner">
             <div>
-              <span className="sc-wordmark">
-                Eterno<span style={{ color: RED }}>Lux</span>
-              </span>
-              <span className="sc-wordmark-rule" />
-              <span className="sc-wordmark-sub">Sourcing Ledger — Wholesale &amp; Product Intelligence</span>
+              <h1 style={{ fontFamily: "var(--font-display,'Cormorant Garamond',serif)", fontSize: 26, fontWeight: 600, margin: 0, color: INK, letterSpacing: 0.5 }}>
+                Sourcing Ledger
+              </h1>
+              <p style={{ margin: "4px 0 0", fontSize: 11, color: MUTED, letterSpacing: "0.06em" }}>
+                Wholesale &amp; product intelligence
+              </p>
             </div>
             <div className="sc-header-actions">
               <button style={btnGhost} onClick={exportCSV}>↓ Export CSV</button>
               <button style={btnPrimary} onClick={openAddProduct}>+ Add Product</button>
-              <SignOutButton redirectUrl="/sign-in">
-                <button style={btnGhost}>Sign out</button>
-              </SignOutButton>
             </div>
           </div>
         </header>
@@ -399,7 +443,7 @@ export function SourcingCatalog() {
             { label: "Avg profit",      value: money(stats.avgProfit),        n: stats.avgProfit },
             { label: "Avg margin",      value: pct(stats.avgMargin),          n: stats.avgMargin },
             { label: "Inventory cost",  value: money(stats.inventoryCost),    neutral: true },
-            { label: "Proj. profit",    value: money(stats.projectedProfit),  n: stats.projectedProfit },
+            { label: "Realized profit", value: money(stats.realizedProfit),   n: stats.realizedProfit },
           ] as { label: string; value: string; neutral?: boolean; n?: number }[]).map(s => (
             <div key={s.label} className="sc-stat-card" style={{ ...card }}>
               <div className="sc-stat-label">{s.label}</div>
@@ -425,7 +469,6 @@ export function SourcingCatalog() {
             <option value="cost">of cost</option>
           </select>
           <button style={btnPrimary} onClick={saveSettings}>Save</button>
-          {saveMsg && <span style={{ fontSize: 12, fontWeight: 600, color: saveMsg.startsWith("Error") ? "#C41230" : "#1B7A4B" }}>{saveMsg}</span>}
         </div>
 
         {/* ── Platforms & Fees ───────────────────────────────────────────────── */}
@@ -718,6 +761,7 @@ export function SourcingCatalog() {
               ) : displayRows.map((r, i) => {
                 const key = `${r.productId}|${r.platformId}`;
                 const isExp = expanded.has(key);
+                const isFirstPlatform = i === 0 || displayRows[i - 1].productId !== r.productId;
                 return (
                   <Fragment key={key}>
                     <tr style={{ borderTop: `1px solid ${BORDER}`, background: i % 2 === 0 ? CARD : "#FDFAF6", textAlign: "right" }}>
@@ -749,7 +793,7 @@ export function SourcingCatalog() {
                           {r.verdict.ok ? "PASS" : "FAIL"}
                         </span>
                       </td>
-                      <td style={{ padding: "13px 10px", color: MUTED }}>{r.units}</td>
+                      <td style={{ padding: "13px 10px", color: MUTED }}>{isFirstPlatform ? r.units : "—"}</td>
                       <td style={{ padding: "13px 22px", whiteSpace: "nowrap", display: "flex", gap: 6, justifyContent: "flex-end" }}>
                         <button style={{ ...btnGhost, fontSize: 10, padding: "4px 12px" }} onClick={() => openEditProduct(r.product)}>Edit</button>
                         <button style={{ ...btnGhost, fontSize: 10, padding: "4px 10px" }} onClick={() => toggleExpand(key)}>
